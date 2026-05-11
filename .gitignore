@@ -1,0 +1,8 @@
+# Local data
+expense.json
+
+# Compiled binary
+go-expense-cli
+
+# macOS
+.DS_Store
