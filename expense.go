@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/csv"
 	"fmt"
 	"io"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -108,6 +110,102 @@ func uploadCsv(csvFilePath string) error {
 		if err != nil {
 			return err
 		}
+	}
+	return SaveToFile(expenses)
+}
+
+func uploadCsvConcurrent(csvFilePath string) error {
+	file, err := os.Open(csvFilePath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	expenses, err := ReadFromFile()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	rawCh := make(chan []string, 64)
+	parsedCh := make(chan Expense, 64)
+	errCh := make(chan error, 2)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	// Stage 1: read CSV records, push raw rows downstream.
+	go func() {
+		defer wg.Done()
+		defer close(rawCh)
+
+		reader := csv.NewReader(file)
+		reader.FieldsPerRecord = 2
+
+		if _, err := reader.Read(); err != nil {
+			if err != io.EOF {
+				errCh <- err
+				cancel()
+			}
+			return
+		}
+		for {
+			rec, err := reader.Read()
+			if err == io.EOF {
+				return
+			}
+			if err != nil {
+				errCh <- err
+				cancel()
+				return
+			}
+			select {
+			case rawCh <- rec:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	// Stage 2: parse rows into Expense values.
+	go func() {
+		defer wg.Done()
+		defer close(parsedCh)
+
+		for rec := range rawCh {
+			amount, err := strconv.ParseFloat(rec[1], 64)
+			if err != nil {
+				errCh <- err
+				cancel()
+				return
+			}
+			select {
+			case parsedCh <- Expense{
+				Description: rec[0],
+				Amount:      amount,
+				CreatedOn:   time.Now(),
+			}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	// Main goroutine: assign IDs in arrival order (preserved because each
+	// stage has a single producer) and collect into the existing slice.
+	nextID := len(expenses) + 1
+	for e := range parsedCh {
+		e.ID = nextID
+		nextID++
+		expenses = append(expenses, e)
+	}
+
+	wg.Wait()
+	close(errCh)
+	if err, ok := <-errCh; ok {
+		return err
 	}
 	return SaveToFile(expenses)
 }
