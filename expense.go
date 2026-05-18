@@ -1,7 +1,11 @@
 package main
 
 import (
+	"encoding/csv"
 	"fmt"
+	"io"
+	"os"
+	"strconv"
 	"time"
 )
 
@@ -12,12 +16,7 @@ type Expense struct {
 	CreatedOn   time.Time `json:"created_on"`
 }
 
-func addExpense(desc string, amount float64) error {
-	expenses, err := ReadFromFile()
-	if err != nil {
-		return err
-	}
-
+func addExpenseWithoutSave(expenses []Expense, desc string, amount float64) ([]Expense, error) {
 	expense := Expense{
 		ID:          len(expenses) + 1,
 		Description: desc,
@@ -25,6 +24,15 @@ func addExpense(desc string, amount float64) error {
 		CreatedOn:   time.Now(),
 	}
 	expenses = append(expenses, expense)
+	return expenses, nil
+}
+
+func addExpense(desc string, amount float64) error {
+	expenses, err := ReadFromFile()
+	if err != nil {
+		return err
+	}
+	expenses, err = addExpenseWithoutSave(expenses, desc, amount)
 	return SaveToFile(expenses)
 }
 
@@ -64,4 +72,42 @@ func summary() error {
 	total := calculateSummary(expenses)
 	fmt.Printf("Total: $%.2f\n", total)
 	return nil
+}
+
+func uploadCsv(csvFilePath string) error {
+	file, err := os.Open(csvFilePath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	expenses, err := ReadFromFile()
+	if err != nil {
+		return err
+	}
+	reader := csv.NewReader(file)
+	reader.FieldsPerRecord = 2
+	if _, err := reader.Read(); err != nil {
+		if err == io.EOF {
+			return SaveToFile(expenses)
+		}
+		return err
+	}
+	for {
+		record, err := reader.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		amount, parseErr := strconv.ParseFloat(record[1], 64)
+		if parseErr != nil {
+			return parseErr
+		}
+		expenses, err = addExpenseWithoutSave(expenses, record[0], amount)
+		if err != nil {
+			return err
+		}
+	}
+	return SaveToFile(expenses)
 }

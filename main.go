@@ -30,6 +30,8 @@ func main() {
 		listExpense()
 	case "summary":
 		summary()
+	case "uploadCsv":
+		uploadCsv(os.Args[2])
 	default:
 		fmt.Println("Unknown command ", os.Args[1])
 		os.Exit(1)
